@@ -106,7 +106,12 @@ def main():
             files.append((path, blob["sha"]))
 
     print("files to push: %d of %d" % (len(files), len(local_files)))
-    if not files:
+    deleted = sorted(set(remote_files) - set(local_files))
+    if deleted:
+        print("files to delete: %d" % len(deleted))
+        for path in deleted:
+            print("  rm   %s" % path)
+    if not files and not deleted:
         print("nothing to push")
         return
 
@@ -115,6 +120,13 @@ def main():
         tree_entries.append({"path": path, "mode": "100644", "type": "blob",
                              "sha": sha})
         print("  blob %s %s" % (sha[:8], path))
+    # A file that exists only on the remote has to be removed from the tree,
+    # otherwise it stays in the branch and the CI keeps picking it up (a
+    # stale patch applied after the replacement silently undoes it).
+    # The git data API removes a path with a null sha.
+    for path in deleted:
+        tree_entries.append({"path": path, "mode": "100644", "type": "blob",
+                             "sha": None})
 
     tree = api(
         "https://api.github.com/repos/%s/git/trees" % REPO,
