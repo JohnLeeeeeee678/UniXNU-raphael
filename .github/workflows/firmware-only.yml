@@ -118,6 +118,19 @@ jobs:
           python3 scripts/prune_submodules.py uefi board.toml
           # drivers/DarwinBoot is a SUBMODULE OF UniXNU, not of the Aloha tree
           git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-guacamole.patch
+          # Bring-up diagnostics (upstream 2026-11-04): the UniXNU menu shows
+          # which DarwinBoot step failed, and DarwinBoot records it in a
+          # volatile variable the menu reads back.
+          git -C unixnu apply ../patches/unixnu-diag.patch
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-diag.patch
+          # Kernel window: Mu's ConvertPages refuses one AllocatePages that
+          # spans several free memory-map entries, and a run found by RunEnd()
+          # is exactly such a chain.  Reserve the window one entry at a time,
+          # then prefer a window below 4 GiB.  Both are needed on a 6 GiB
+          # raphael, whose largest free UEFI run is exactly 0x140000000 +
+          # 0xc0000000 (see board.toml owned_memory_size).
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-window-split.patch
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-window-below4g.patch
           sed -i 's|^TARGET_DEVICE = .*|TARGET_DEVICE = "${{ inputs.device }}"|' board.toml
           grep -n 'TARGET_DEVICE' board.toml
           # board.toml keeps FDT = raphael.dtb (the real K20 Pro hardware tree),

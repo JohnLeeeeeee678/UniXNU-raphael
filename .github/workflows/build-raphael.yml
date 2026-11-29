@@ -67,6 +67,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: dipa-studio/ios-sweet
+          # Pinned: patches/0114-sweet-touch-gt9886-normandy.patch is a diff
+          # against sweet_touch.c / SweetHID.cpp as of this commit. Bump
+          # deliberately and re-run the verify steps.
+          ref: 45263bee51df4a0f55cdf9c649af886399488ddb
           path: ios-sweet
 
       - name: Fetch darwin-xnu-build at the pinned commit ios-sweet uses
@@ -271,40 +275,23 @@ jobs:
             exit 1
           fi
 
-      - name: Verify the SM8150 touch panel height landed
-        run: |
-          SRC=dxb/xnu/iokit/Kernel/arm/hid/SweetHID.cpp
-          echo "=== source state ==="
-          grep -n '2340' "$SRC" || echo "(no 2340: 0113 skipped)"
-          grep -n '2400' "$SRC" || echo "(no 2400 left: 0113 skipped)"
-          # 0061 hardcoded the guacamole panel height of 2400 into the HID
-          # code.  On the raphael the panel is 2340 tall, so the touch
-          # coordinates sat 30 logical pixels above the picture and the
-          # edge gesture never fired.
-          if grep -q '2340' "$SRC" && ! grep -q '2400' "$SRC"; then
-            echo "touch panel height: APPLIED"
-          else
-            echo "::error::0113 was skipped; the touch and the display do not line up"
-            exit 1
-          fi
-
-      - name: Verify the SM8150 touch driver landed
+      - name: Verify the raphael touch patch landed
         run: |
           SRC=dxb/xnu/bsd/dev/sweet_touch.c
+          HID=dxb/xnu/iokit/Kernel/arm/hid/SweetHID.cpp
           echo "=== source state ==="
-          grep -n 'GT9889' "$SRC" || echo "(no GT9889: 0114 skipped)"
-          grep -n '0x00c88000' "$SRC" || echo "(no SE19 base: 0114 skipped)"
-          grep -n '0x03d00000' "$SRC" || echo "(no SOUTH tile: 0114 skipped)"
+          grep -n 'TOUCH_BOARD_RAPHAEL\]' "$SRC" || echo "(no raphael board entry: 0114 skipped)"
+          grep -n 'fPanelH = ' "$HID" || echo "(HID still assumes 1080x2400: 0114 skipped)"
           echo "=== kernel strings ==="
-          strings -a raphael/inputs/raphael/kernel.macho | grep -F 'GT9889' || true
+          strings -a raphael/inputs/raphael/kernel.macho | grep -F 'GT9886 Normandy' || true
           strings -a raphael/inputs/raphael/kernel.macho | grep -F 'GT9896' || true
           # 0060 drives the sweet: SE7, the NORTH TLMM tile, the wrapper1
           # vote register and a GT9896 in the Yellowstone protocol.  None of
           # that is true on the raphael, so without 0114 the touch IC never
           # gets a clock and the phone stays locked.
-          if grep -q 'GT9889' "$SRC" && grep -q '0x00c88000' "$SRC" \
-             && grep -q '0x03d00000' "$SRC"; then
-            echo "SM8150 touch driver: APPLIED"
+          if grep -q 'touch_goodix_nor' "$SRC" && grep -q 'fPanelH = ' "$HID" \
+             && strings -a raphael/inputs/raphael/kernel.macho | grep -qF 'selected GT9886 Normandy'; then
+            echo "raphael touch patch: APPLIED"
           else
             echo "::error::0114 was skipped; the touch controller is still driven as a sweet"
             exit 1
@@ -374,6 +361,19 @@ jobs:
           git -C uefi apply ../patches/aloha-guacamole.patch
           # drivers/DarwinBoot is a SUBMODULE OF UniXNU, not of the Aloha tree
           git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-guacamole.patch
+          # Bring-up diagnostics (upstream 2026-11-04): the UniXNU menu shows
+          # which DarwinBoot step failed, and DarwinBoot records it in a
+          # volatile variable the menu reads back.
+          git -C unixnu apply ../patches/unixnu-diag.patch
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-diag.patch
+          # Kernel window: Mu's ConvertPages refuses one AllocatePages that
+          # spans several free memory-map entries, and a run found by RunEnd()
+          # is exactly such a chain.  Reserve the window one entry at a time,
+          # then prefer a window below 4 GiB.  Both are needed on a 6 GiB
+          # raphael, whose largest free UEFI run is exactly 0x140000000 +
+          # 0xc0000000 (see board.toml owned_memory_size).
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-window-split.patch
+          git -C unixnu/drivers/DarwinBoot apply ../../../patches/darwinboot-window-below4g.patch
           if [ "${{ inputs.variant || 'full' }}" = "bootshim_upstream" ]; then
             git -C uefi checkout -- BootShim/BootShim.S
             echo "variant: BootShim.S reverted to upstream (no DTB-pointer store)"

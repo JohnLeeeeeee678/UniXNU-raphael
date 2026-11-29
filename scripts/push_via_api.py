@@ -31,21 +31,26 @@ def api(url, payload=None, method=None):
             "Content-Type": "application/json",
         },
     )
-    for attempt in range(4):
+    for attempt in range(8):
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=180) as r:
                 return json.loads(r.read().decode() or "{}")
         except urllib.error.HTTPError as e:
             body = e.read().decode()[:400]
-            if e.code in (502, 503, 504) and attempt < 3:
+            if e.code in (502, 503, 504) and attempt < 7:
                 time.sleep(3 * (attempt + 1))
                 continue
             raise SystemExit("HTTP %d %s\n%s" % (e.code, url, body))
         except urllib.error.URLError as e:
-            if attempt < 3:
+            if attempt < 7:
                 time.sleep(3 * (attempt + 1))
                 continue
             raise SystemExit("URL error %s" % e)
+        except TimeoutError:
+            if attempt < 7:
+                time.sleep(3 * (attempt + 1))
+                continue
+            raise SystemExit("timeout on %s" % url)
     raise SystemExit("unreachable")
 
 
