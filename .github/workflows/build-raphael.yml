@@ -323,6 +323,25 @@ jobs:
           ref: b6ae99c17194e6a18fd819d3148e69fe405e91fc
           path: unixnu
           submodules: recursive
+        continue-on-error: true
+
+      - name: Fetch any submodule whose pinned commit is gone
+        run: |
+          # A submodule can be force-pushed upstream, which leaves the pinned
+          # commit unfetchable ("not our ref") and kills the whole checkout.
+          # Fall back to the submodule's default branch for those.  The only
+          # one seen so far is drivers/NativeMetal, which the iOS 16 sweet
+          # route does not build at all (it is the iOS 18 Metal path).
+          cd unixnu
+          git submodule foreach --recursive 'git fetch --depth 1 origin "$1" || true' -- || true
+          git submodule foreach --recursive '
+            want=$(git ls-tree HEAD "$sm_path" | awk "{print \$3}")
+            if [ -n "$want" ] && ! git cat-file -e "$want^{commit}" 2>/dev/null; then
+              echo "::warning::submodule $sm_path: $want is unreachable, using origin/HEAD"
+              git fetch --depth 1 origin HEAD && git checkout -q FETCH_HEAD
+            fi
+          ' || true
+          git submodule status --recursive | head -40
 
       - name: Checkout Project Aloha UEFI (SM8150)
         uses: actions/checkout@v4
